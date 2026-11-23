@@ -1,0 +1,134 @@
+# EXAMPLE config for the RPE1-TP53KO deep-WGS run (SV09 / SV10).
+#
+# WHY THIS FILE EXISTS, AND WHAT IT DELIBERATELY DOES NOT CONTAIN
+#
+#   `.gitignore` excludes `config/*.yaml` for two reasons: those files carry
+#   absolute paths, and they carry the FILENAMES of access-controlled inputs.
+#   The consequence is that someone cloning this repository could read the
+#   method but not run it -- and a run config is the method in
+#   machine-readable form.
+#
+#   So this file is written by hand rather than derived from the private one.
+#   Absolute paths are `${PROJECT_ROOT}`-relative, and the access-controlled
+#   inputs are named by WHAT THEY MUST BE, not by the filename they have here.
+#   Every comment carrying reasoning is kept, because that is the part worth
+#   sharing.
+#
+#   To use it:
+#       export PROJECT_ROOT=/path/to/your/data
+#       envsubst < config/rpe1_tp53ko_sv09_sv10.example.yaml \
+#              > config/rpe1_tp53ko_sv09_sv10.yaml
+#       # then fill in the two `reference:` entries, see docs/RESOURCES.md
+#       PYTHONPATH=src python -m svneo.run \
+#              --config config/rpe1_tp53ko_sv09_sv10.yaml \
+#              --out-dir results_rpe1_tp53ko_sv09_sv10
+#
+#   Producing the two input VCFs from FASTQ:
+#   `dlp_realign/REPRODUCE_FROM_FASTQ.md`.
+#
+# WHAT THESE SAMPLES ARE
+#
+#   SV09 and SV10: the SAME confirmed RPE1-TP53KO line sampled at two culture
+#   ages, passage 35 and passage ~100. Bulk deep WGS. SV-called with
+#   oncoanalyser 2.0.0, ESVEE pinned to 1.0.2 and PURPLE 4.1 -- the same
+#   versions as every other call set in the project, verified in each VCF
+#   header rather than assumed, which is what makes breakpoints comparable
+#   across sets.
+#
+#   WHICH LIBRARY IS WHICH PASSAGE IS DELIBERATELY NOT ENCODED. The mapping
+#   was never supplied, and putting a guess into a sample name is how a
+#   passage effect gets read out of two libraries that also differ in depth
+#   (42x vs 48x) and in nothing else that has been controlled.
+#
+#   RPE1-WT is the matched normal for both, so each `somatic` VCF already has
+#   the wild-type SV landscape subtracted. It is not declared as a germline
+#   root: PURPLE already did the subtraction, and the germline VCF's records
+#   would dominate compute for no gain.
+#
+# HOW THESE DIFFER FROM THE PSEUDOBULK RUN
+#
+#   The three big caveats on the pseudobulk config do NOT apply here:
+#     - no cross-cell duplicate marking (these are ordinary bulk libraries);
+#     - no whole-genome amplification, so no WGA chimeras posing as SVs;
+#     - real depth, 42x and 48x against 10-30x.
+#
+#   ONE CAVEAT SURVIVES, FOR A DIFFERENT REASON. PURPLE's purity, ploidy and
+#   copy number are still unusable: they fit at 0.33 and 0.34 with
+#   QCStatus = WARN_HIGH_COPY_NUMBER_NOISE, and a clonal knockout line should
+#   fit near 1.0. The likely cause is that a near-flat copy-number profile
+#   leaves purity unidentifiable, but that is a hypothesis, not a measurement,
+#   and it is NOT the pseudobulks' cause (bulk normal against merged
+#   single-cell libraries), which cannot apply when both sides are bulk.
+#   Only breakpoints are taken.
+
+run_name: rpe1_tp53ko_sv09_sv10
+peptide_generator: neosv
+genome:
+  build: GRCh38
+  # Both sides must be on the same build and annotation release. No liftover
+  # is performed anywhere; a coordinate mismatch would silently destroy
+  # breakpoint proximity.
+  ensembl_release: 115
+
+# The catalogue of neopeptides to cross against, and a proteome for the
+# self-peptide test. Both are access-controlled, so they are described rather
+# than named; see docs/RESOURCES.md for what to supply and how it was built.
+reference:
+  name: CHANGE_ME_catalogue_name
+  # A TSV of neopeptides with the four columns named below. In this project it
+  # is a patient-cohort catalogue; any catalogue with those columns works.
+  peptides: ${PROJECT_ROOT}/CHANGE_ME_neopeptide_catalogue.tsv
+  peptide_column: neoantigen
+  gene_column: gene1
+  svtype_column: svtype
+  # Ensembl GRCh38 release 115 peptide FASTA, matching `ensembl_release`.
+  proteome: ${PROJECT_ROOT}/CHANGE_ME_Homo_sapiens.GRCh38.pep.all.fa.gz
+
+resources:
+  pyensembl_cache: ${PROJECT_ROOT}/pyensembl_cache
+  # gnomAD-SV sites VCF. Used for ANNOTATION ONLY -- it produces
+  # gnomad_af_popmax, pass_gnomad and is_private. It is never a filter; see
+  # src/svneo/confidence.py.
+  gnomad_sv: ${PROJECT_ROOT}/gnomad_sv/gnomad.v4.1.sv.sites.vcf.gz
+
+# One branch, matching the pseudobulk run so the two stay comparable.
+#
+# PON10 was dropped after measuring that it changed no candidate: svneo reads
+# PON_COUNT from the input VCF's INFO field (src/svneo/vcf.py:93), and PURPLE
+# declares the field but leaves it empty, so pass_pon is True whatever the
+# threshold. The PON ANNOTATION is kept regardless -- stage 6 writes
+# pon_count, pass_pon, pon_fraction and is_private -- so the emptiness is
+# visible rather than assumed.
+#
+# admit_panel_filtered: true is THE MOST PERMISSIVE CHOICE IN THE ANALYSIS and
+# must be read as such. It admits SVs the caller flagged FILTER=PON: 51 of 68
+# admitted junctions in SV09 and 87 of 111 in SV10. For pseudobulks of
+# amplified single cells it was defensible, since a PON built from bulk
+# patient WGS cannot model that chemistry. HERE IT IS WEAKER: SV09 and SV10
+# are ordinary bulk libraries, the same material such a PON is built from, so
+# a PON flag carries more weight. It is kept true only for comparability with
+# the pseudobulk run. Both candidates this run reports are FILTER=PASS, so
+# neither depends on the setting -- that was checked, not assumed.
+branches:
+- name: noPON
+  pon_max: null
+  admit_panel_filtered: true
+  pon_in_privacy: false
+
+samples:
+# Two libraries of one line, as unrelated samples. NOT parent/child: that
+# would assert which was sampled first, which is the fact that was never
+# supplied.
+#
+# Each `vcf` is a PURPLE SOMATIC SV call set (`*.purple.sv.vcf.gz`), called
+# against RPE1-WT as matched normal.
+
+- name: RPE1_TP53KO_SV09
+  vcf: ${PROJECT_ROOT}/sv_calls/RPE1_TP53KO_SV09/purple/SV09.purple.sv.vcf.gz
+  vcf_kind: somatic
+  parent: null
+
+- name: RPE1_TP53KO_SV10
+  vcf: ${PROJECT_ROOT}/sv_calls/RPE1_TP53KO_SV10/purple/SV10.purple.sv.vcf.gz
+  vcf_kind: somatic
+  parent: null
